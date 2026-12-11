@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "sourcebound": {
+      "command": "C:/Program Files/nodejs/node.exe",
+      "args": ["C:/Users/you/code/sourcebound/dist/bin.js", "serve"]
+    }
+  }
+}

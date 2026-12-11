@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "sourcebound": {
+      "command": "/usr/local/bin/node",
+      "args": ["/Users/you/code/sourcebound/dist/bin.js", "serve"]
+    }
+  }
+}
