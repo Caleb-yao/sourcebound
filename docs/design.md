@@ -53,7 +53,11 @@ A piece of evidence is stored as a span: `{source_id, start, end}` in Unicode
 code points. The quote text itself is not stored. At recall time the server
 re-reads the span from the original, so the words shown are always the
 original's own, and an original that changed on disk shows up as `altered`
-instead of being trusted silently.
+instead of being trusted silently. This holds while a server keeps running:
+everything that shows or checks an original's words (`recall`,
+`read_source`, `remember`) reads the file and checks its SHA-256 on every
+call. Only the search index works from text kept in memory, and recall
+leaves out passages of an original that fails the check.
 
 A fact's status is derived, never stored: `retracted` if it was withdrawn,
 otherwise `superseded` if a later fact replaced it, otherwise `forgotten` if
@@ -170,8 +174,8 @@ absent.
 Embeddings would find more paraphrases, but they need a model or an API key,
 and they rank by resemblance, which is the property this project distrusts.
 Lexical search is predictable and explainable, and the assistant can retry
-with other words (the tool description tells it to). An optional embedding
-index that still returns verbatim quotes would fit the design later.
+with other words (the skill tells it to). An optional embedding index that
+still returns verbatim quotes would fit the design later.
 
 ## Corrections and deletion
 

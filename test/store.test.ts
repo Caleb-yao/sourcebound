@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SourceboundError } from '../src/core/errors.js';
 import { Store } from '../src/core/store.js';
-import { cleanup, fakeClock, LANDLORD, tempDir } from './helpers.js';
+import { alterOriginal, cleanup, fakeClock, LANDLORD, tempDir } from './helpers.js';
 
 let dir: string;
 let store: Store;
@@ -179,6 +179,22 @@ describe('rule 3: recall returns the quotes, or says there is nothing', () => {
     store.remember({ statement: '押金不变。', evidence: [{ source_id: 'src_2', quote: '押金不变' }] });
     const result = store.recall({ query: '押金' });
     expect(result.facts[0]?.evidence[0]?.quote).toBe('押金不变');
+  });
+
+  it('notices an original changed on disk while the store stays open', () => {
+    expect(store.recall({ query: 'rent March' }).facts[0]?.evidence[0]?.integrity).toBe('ok');
+    expect(store.recall({ query: 'bond' }).passages).toHaveLength(1);
+
+    alterOriginal(dir, store.getSource('src_1')!.sha256, LANDLORD.replace('$620', '$520'));
+
+    expect(store.recall({ query: 'rent March' }).facts[0]?.evidence[0]).toMatchObject({ quote: null, integrity: 'altered' });
+    expect(store.getFact('fact_1')?.evidence[0]?.integrity).toBe('altered');
+    expect(store.recall({ query: 'bond' }).passages).toEqual([]);
+    expect(errorOf(() => store.readSource({ source_id: 'src_1' })).code).toBe('SOURCE_INTEGRITY');
+    const refused = errorOf(() =>
+      store.remember({ statement: 'Rent is $520.', evidence: [{ source_id: 'src_1', quote: 'rent goes up to $520 a week' }] }),
+    );
+    expect((refused.details?.problems as Array<{ code: string }>)[0]?.code).toBe('SOURCE_INTEGRITY');
   });
 });
 

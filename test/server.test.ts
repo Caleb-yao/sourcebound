@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { Store } from '../src/core/store.js';
 import { serveHttp } from '../src/server/http.js';
 import { createServer } from '../src/server/server.js';
-import { cleanup, LANDLORD, tempDir } from './helpers.js';
+import { alterOriginal, cleanup, LANDLORD, tempDir } from './helpers.js';
 
 let dir: string;
 let store: Store;
@@ -109,6 +109,27 @@ describe.each<Era>(['legacy', 'modern'])('MCP over stdio, %s protocol', (era) =>
     expect(result.isError).toBe(true);
     expect(textOf(result)).toContain('Closest passage in src_1');
     expect(textOf(result)).toContain('$620');
+  });
+
+  it('reports an original changed on disk at the next recall, while the server keeps running', async () => {
+    const client = await connect(era);
+    await client.callTool({ name: 'capture_source', arguments: { text: LANDLORD } });
+    await client.callTool({
+      name: 'remember',
+      arguments: {
+        statement: 'Rent rises to $620 a week from 1 March.',
+        evidence: [{ source_id: 'src_1', quote: 'rent goes up to $620 a week from 1 March' }],
+      },
+    });
+    const before = await client.callTool({ name: 'recall', arguments: { query: 'rent March' } });
+    expect(before.structuredContent).toMatchObject({ facts: [{ fact_id: 'fact_1', evidence: [{ integrity: 'ok' }] }] });
+
+    alterOriginal(dir, store.getSource('src_1')!.sha256, LANDLORD.replace('$620', '$520'));
+
+    const after = await client.callTool({ name: 'recall', arguments: { query: 'rent March' } });
+    expect(after.structuredContent).toMatchObject({
+      facts: [{ fact_id: 'fact_1', evidence: [{ quote: null, integrity: 'altered' }] }],
+    });
   });
 });
 

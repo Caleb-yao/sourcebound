@@ -1,4 +1,4 @@
-import { chmodSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -23,6 +23,13 @@ export function cleanup(path: string): void {
     // Already gone.
   }
   rmSync(path, { recursive: true, force: true, maxRetries: 3 });
+}
+
+/** Overwrites a saved original on disk, as a person or another tool editing the file would. */
+export function alterOriginal(dir: string, sha256: string, text: string): void {
+  const path = join(dir, 'blobs', 'sha256', sha256.slice(0, 2), sha256);
+  chmodSync(path, 0o644);
+  writeFileSync(path, text);
 }
 
 /** A clock that advances one second per call, so records have distinct, predictable times. */

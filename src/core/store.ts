@@ -64,6 +64,7 @@ const LIBRARY: Via = { by: 'user', transport: 'library' };
 const DATE = /^\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?)?$/;
 
 type TextLookup = { ok: true; text: string } | { ok: false; integrity: 'missing' | 'altered' };
+type ReadText = (source: SourceInfo) => TextLookup;
 
 interface PassageDoc {
   source_id: string;
@@ -226,8 +227,9 @@ export class Store {
       if (supersedes !== undefined) this.requireCurrentFact(supersedes, 'supersede');
       const verified: VerifiedEvidence[] = [];
       const problems: EvidenceProblem[] = [];
+      const read = this.freshReader();
       evidence.forEach((item, index) => {
-        const result = this.verifyEvidence(item, index);
+        const result = this.verifyEvidence(item, index, read);
         if ('problem' in result) problems.push(result.problem);
         else verified.push(result.evidence);
       });
@@ -318,26 +320,30 @@ export class Store {
       ),
     );
 
+    const read = this.freshReader();
     const facts: RecalledFact[] = index.facts
       .search(terms.all)
       .filter(({ item }) => consideredFacts.has(item))
       .slice(0, limit)
-      .map(({ item, matched }) => this.describeFact(item, matched.filter((t) => terms.words.includes(t))));
+      .map(({ item, matched }) => this.describeFact(item, matched.filter((t) => terms.words.includes(t)), read));
 
     const covered = (doc: PassageDoc): boolean =>
       facts.some((fact) => fact.evidence.some((e) => e.source_id === doc.source_id && e.start >= doc.start && e.end <= doc.end));
-    const passages: RecalledPassage[] = index.passages
-      .search(terms.all)
-      .filter(({ item }) => !covered(item))
-      .slice(0, Math.min(3, limit))
-      .map(({ item, matched }) => ({
+    const passages: RecalledPassage[] = [];
+    for (const { item, matched } of index.passages.search(terms.all)) {
+      if (passages.length >= Math.min(3, limit)) break;
+      const source = this.sources.get(item.source_id)!;
+      // The index may hold text read before the file changed: show passages only of originals still intact on disk.
+      if (covered(item) || !read(source).ok) continue;
+      passages.push({
         source_id: item.source_id,
         start: item.start,
         end: item.end,
         text: item.text,
-        source: this.summary(this.sources.get(item.source_id)!),
+        source: this.summary(source),
         matched_terms: matched.filter((t) => terms.words.includes(t)),
-      }));
+      });
+    }
 
     const missing = terms.words.filter((word) => !index.facts.has(word) && !index.passages.has(word));
     const found = facts.length > 0 || passages.length > 0;
@@ -366,7 +372,7 @@ export class Store {
     const source = this.sources.get(id);
     if (!source) throw new SourceboundError('SOURCE_NOT_FOUND', `No saved source has the id ${id}.`);
     if (source.forgotten) throw new SourceboundError('SOURCE_FORGOTTEN', `${id} was forgotten on ${source.forgotten.at}.`);
-    const lookup = this.textOf(source);
+    const lookup = this.textOf(source, true);
     if (!lookup.ok) {
       throw new SourceboundError('SOURCE_INTEGRITY', `The original of ${id} is ${lookup.integrity} on disk. Run \`sourcebound audit\`.`);
     }
@@ -394,7 +400,7 @@ export class Store {
   getFact(id: string): (RecalledFact & { asserted_via: Via }) | undefined {
     this.refresh();
     const fact = this.facts.get(id);
-    return fact && { ...this.describeFact(fact, []), asserted_via: fact.asserted_via };
+    return fact && { ...this.describeFact(fact, [], this.freshReader()), asserted_via: fact.asserted_via };
   }
 
   listSources(): SourceInfo[] {
@@ -404,9 +410,10 @@ export class Store {
 
   listFacts(options: { includeHistory?: boolean } = {}): RecalledFact[] {
     this.refresh();
+    const read = this.freshReader();
     return [...this.facts.values()]
       .filter((f) => options.includeHistory === true || this.statusOf(f) === 'current')
-      .map((f) => this.describeFact(f, []));
+      .map((f) => this.describeFact(f, [], read));
   }
 
   /** Checks the ledger chain and every original against the hashes recorded when it was saved. */
@@ -580,14 +587,14 @@ export class Store {
     return 'current';
   }
 
-  private verifyEvidence(item: EvidenceInput, index: number): { evidence: VerifiedEvidence } | { problem: EvidenceProblem } {
+  private verifyEvidence(item: EvidenceInput, index: number, read: ReadText): { evidence: VerifiedEvidence } | { problem: EvidenceProblem } {
     const problem = (code: EvidenceProblem['code'], message: string, extra: Partial<EvidenceProblem> = {}) => ({
       problem: { index, source_id: item.source_id, code, message, ...extra },
     });
     const source = this.sources.get(item.source_id);
     if (!source) return problem('SOURCE_NOT_FOUND', 'No saved source has this id. Save the original with capture_source first.');
     if (source.forgotten) return problem('SOURCE_FORGOTTEN', 'This source was forgotten and can no longer be cited.');
-    const lookup = this.textOf(source);
+    const lookup = read(source);
     if (!lookup.ok) return problem('SOURCE_INTEGRITY', `The original is ${lookup.integrity} on disk, so it cannot be checked.`);
 
     const quote = canonicalQuote(item.quote);
@@ -614,15 +621,37 @@ export class Store {
     };
   }
 
-  private textOf(source: SourceInfo): TextLookup {
-    const cached = this.texts.get(source.sha256);
-    if (cached !== undefined) return { ok: true, text: cached };
+  /**
+   * The text of a saved original, checked against the SHA-256 recorded when it
+   * was saved. With `fresh`, the file is read and hashed again even if this
+   * process has read it before, so a change on disk shows up as `altered` at
+   * once. Everything that returns or checks an original's words reads fresh;
+   * only the search index uses the copy kept in memory.
+   */
+  private textOf(source: SourceInfo, fresh = false): TextLookup {
+    if (!fresh) {
+      const cached = this.texts.get(source.sha256);
+      if (cached !== undefined) return { ok: true, text: cached };
+    }
     const bytes = this.blobs.read(source.sha256);
     if (!bytes) return { ok: false, integrity: 'missing' };
     if (sha256(bytes) !== source.sha256) return { ok: false, integrity: 'altered' };
     const text = bytes.toString('utf8');
     this.texts.set(source.sha256, text);
     return { ok: true, text };
+  }
+
+  /** Reads originals fresh from disk, each at most once for the call it was made for. */
+  private freshReader(): ReadText {
+    const seen = new Map<string, TextLookup>();
+    return (source) => {
+      let lookup = seen.get(source.sha256);
+      if (lookup === undefined) {
+        lookup = this.textOf(source, true);
+        seen.set(source.sha256, lookup);
+      }
+      return lookup;
+    };
   }
 
   private canonicalOf(source: SourceInfo, text: string): Canonical {
@@ -647,16 +676,16 @@ export class Store {
     };
   }
 
-  private describeEvidence(ref: { source_id: string; start: number; end: number }): RecalledEvidence {
+  private describeEvidence(ref: { source_id: string; start: number; end: number }, read: ReadText): RecalledEvidence {
     const source = this.sources.get(ref.source_id);
     if (!source) return { ...ref, quote: null, integrity: 'missing', source: null };
     if (source.forgotten) return { ...ref, quote: null, integrity: 'forgotten', source: this.summary(source) };
-    const lookup = this.textOf(source);
+    const lookup = read(source);
     if (!lookup.ok) return { ...ref, quote: null, integrity: lookup.integrity, source: this.summary(source) };
     return { ...ref, quote: sliceCodePoints(lookup.text, ref.start, ref.end), integrity: 'ok', source: this.summary(source) };
   }
 
-  private describeFact(fact: FactInfo, matched: string[]): RecalledFact {
+  private describeFact(fact: FactInfo, matched: string[], read: ReadText): RecalledFact {
     return {
       fact_id: fact.fact_id,
       statement: fact.statement,
@@ -666,7 +695,7 @@ export class Store {
       ...(fact.supersedes !== undefined && { supersedes: fact.supersedes }),
       ...(fact.superseded_by !== undefined && { superseded_by: fact.superseded_by }),
       ...(fact.retracted !== undefined && { retracted_reason: fact.retracted.reason }),
-      evidence: fact.evidence.map((e) => this.describeEvidence(e)),
+      evidence: fact.evidence.map((e) => this.describeEvidence(e, read)),
       matched_terms: [...new Set(matched)],
     };
   }
@@ -674,9 +703,10 @@ export class Store {
   /** The search index, rebuilt when the ledger has moved on since it was built. */
   private currentIndex(): Index {
     if (this.index && this.index.version === this.version) return this.index;
+    const inMemory: ReadText = (source) => this.textOf(source);
     const facts = new Bm25<FactInfo>();
     for (const fact of this.facts.values()) {
-      const quotes = fact.evidence.map((e) => this.describeEvidence(e).quote ?? '').join(' ');
+      const quotes = fact.evidence.map((e) => this.describeEvidence(e, inMemory).quote ?? '').join(' ');
       facts.add(fact, tokenize(`${fact.statement} ${fact.subject ?? ''} ${quotes}`));
     }
     const passages = new Bm25<PassageDoc>();
