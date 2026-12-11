@@ -13,7 +13,15 @@
     "chatgpt"
   ],
   "license": "MIT",
-  "author": "Pengbo Yao",
+  "author": "Pengbo (Caleb) Yao",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Caleb-yao/sourcebound.git"
+  },
+  "homepage": "https://github.com/Caleb-yao/sourcebound#readme",
+  "bugs": {
+    "url": "https://github.com/Caleb-yao/sourcebound/issues"
+  },
   "type": "module",
   "engines": {
     "node": ">=22"

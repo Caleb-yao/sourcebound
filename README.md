@@ -83,7 +83,7 @@ reordered line and any original that changed on disk.
 sourcebound is not on npm yet. Build it from source (Node 22 or later):
 
 ```sh
-git clone <this repository> sourcebound
+git clone https://github.com/Caleb-yao/sourcebound.git
 cd sourcebound
 npm install
 npm run build
