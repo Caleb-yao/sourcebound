@@ -137,9 +137,28 @@ on start and reads only new lines afterwards.
 **Concurrency.** Several clients (say Claude Desktop and Claude Code) can run
 their own server process on one store. Every write takes a lock file created
 with exclusive mode, then reads any records other processes appended, then
-writes. Ids stay sequential and the chain stays unbroken. A lock left by a
-crashed process is taken over when its process id is no longer running or the
-lock is older than 30 seconds.
+writes. Ids stay sequential and the chain stays unbroken. The lock file holds
+the writer's process id, the time and a random token, and a process deletes a
+lock file only if the file still holds the token it expects, so a lock that
+has changed hands is left alone. A lock left by a crashed process is taken
+over when its process id is no longer running or the lock is older than 30
+seconds. Two processes can find the same dead lock at once, so the takeover
+runs under a second, short-lived lock (`ledger.lock.break`) and reads the
+token again before deleting anything: a lock another process has just taken
+survives. On Windows, creating the lock file can fail for a moment with
+`EPERM` or `EACCES` while the previous one is being deleted; that counts as
+busy. Every retry waits 25 ms and counts against a 5-second limit, after
+which the write fails with `STORE_BUSY`, or with the permission error if that
+was the cause.
+
+**Limits of the lock.** Plain file operations offer no atomic "delete this
+file if it is unchanged", so two cases are rare rather than impossible. A
+holder that runs longer than 30 seconds is treated as crashed and can be
+taken over while it is still writing. A process that dies in the middle of a
+takeover leaves `ledger.lock.break` behind; it is cleared the same way, and
+if two processes clear it at the same instant, two writers can overlap. An
+overlap usually leaves a repeated sequence number and a broken chain, which
+`audit` reports, but it can also lose a record.
 
 **Crash safety.** Each record is written with one call and flushed to disk.
 A record cut off by a crash has no final newline; readers ignore it and the
