@@ -14,6 +14,14 @@ scope is the current project) and point the store somewhere of its own:
 claude mcp add sourcebound -e SOURCEBOUND_HOME=/path/to/project-memory -- node /absolute/path/to/sourcebound/dist/bin.js serve
 ```
 
+In PowerShell, put the double dash in quotes. PowerShell drops a bare `--`
+when it runs the `claude.ps1` launcher that npm installs, and `-e` then takes
+`node` and the rest of the command as more environment variables:
+
+```powershell
+claude mcp add sourcebound -e SOURCEBOUND_HOME=C:\path\to\project-memory '--' node C:\path\to\sourcebound\dist\bin.js serve
+```
+
 Add the skill (optional; the server already sends its rules when it connects):
 
 ```sh

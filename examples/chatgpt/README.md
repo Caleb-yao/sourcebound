@@ -9,6 +9,10 @@ stdio, the same way Claude Desktop does:
 codex mcp add sourcebound -- node /absolute/path/to/sourcebound/dist/bin.js serve
 ```
 
+In PowerShell, put the double dash in quotes: `'--'`. PowerShell drops a bare
+`--` when it runs the `codex.ps1` launcher that npm installs, and
+`codex mcp add` needs it.
+
 This writes the entry to `~/.codex/config.toml`. You can also add it by hand:
 
 ```toml

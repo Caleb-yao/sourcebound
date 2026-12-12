@@ -103,6 +103,11 @@ Then connect your assistant:
 - **ChatGPT:** needs a remote connection; see
   [examples/chatgpt](examples/chatgpt) for the private-tunnel route.
 
+In PowerShell, put the double dash in quotes: `'--'`. PowerShell drops a bare
+`--` when it runs the `claude.ps1` or `codex.ps1` launcher that npm installs.
+Codex then rejects the command, and in Claude Code an `-e` option takes the
+server command as more environment variables.
+
 The memory lives in `~/.sourcebound` unless you set `SOURCEBOUND_HOME` or pass
 `--home`.
 
